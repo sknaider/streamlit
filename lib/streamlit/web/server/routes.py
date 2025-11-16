@@ -21,6 +21,10 @@ from typing import TYPE_CHECKING, Any, Final, cast
 import tornado.web
 
 from streamlit import config, file_util
+from streamlit.web.server.security_middleware import (
+    check_rate_limit,
+    set_security_headers,
+)
 from streamlit.web.server.server_util import (
     allowlisted_origins,
     emit_endpoint_deprecation_notice,
@@ -75,6 +79,8 @@ class StaticFileHandler(tornado.web.StaticFileHandler):
         Other assets like JS and CSS are suffixed with their hash, so they can
         be cached indefinitely.
         """
+        # Add enterprise security headers
+        set_security_headers(self)
 
         is_index_url = len(path) == 0
         if is_index_url or NO_CACHE_PATTERN.search(path):
@@ -131,11 +137,21 @@ class _SpecialRequestHandler(tornado.web.RequestHandler):
     """Superclass for "special" endpoints, like /healthz."""
 
     def set_default_headers(self) -> None:
+        # Add enterprise security headers
+        set_security_headers(self)
+
         self.set_header("Cache-Control", "no-cache")
         if allow_all_cross_origin_requests():
             self.set_header("Access-Control-Allow-Origin", "*")
         elif is_allowed_origin(origin := self.request.headers.get("Origin")):
             self.set_header("Access-Control-Allow-Origin", cast("str", origin))
+
+    def prepare(self) -> None:
+        """Called at the beginning of a request before get/post/etc."""
+        # Check rate limiting
+        if not check_rate_limit(self):
+            # Request was rate limited, check_rate_limit already sent the response
+            raise tornado.web.Finish()
 
     def options(self) -> None:
         """/OPTIONS handler for preflight CORS checks.

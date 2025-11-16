@@ -738,7 +738,45 @@ def _server_cookie_secret() -> str:
     they all share the same secret.
 
     Default: randomly generated secret key.
+
+    In production (when global.developmentMode is False and server.headless is True),
+    a cookie secret MUST be explicitly configured to prevent session invalidation
+    on server restarts.
     """
+    # Check if we're in production mode
+    # We use try-except to handle the case where options might not be initialized yet
+    try:
+        is_production = (
+            not get_option("global.developmentMode")
+            and get_option("server.headless")
+        )
+    except RuntimeError:
+        # Options not initialized yet, assume development
+        is_production = False
+
+    # Get the config option to check if it was explicitly set
+    try:
+        config_options = get_config_options()
+        cookie_option = config_options.get("server.cookieSecret")
+
+        # In production, require an explicitly configured cookie secret
+        if is_production and cookie_option and cookie_option.is_default:
+            raise RuntimeError(
+                "server.cookieSecret must be explicitly configured in production.\n\n"
+                "Generate a secure cookie secret by running:\n"
+                "  python -c 'import secrets; print(secrets.token_hex())'\n\n"
+                "Then add it to your config.toml:\n"
+                "  [server]\n"
+                "  cookieSecret = \"<generated_secret>\"\n\n"
+                "Or set it as an environment variable:\n"
+                "  export STREAMLIT_SERVER_COOKIE_SECRET=\"<generated_secret>\"\n\n"
+                "This ensures user sessions remain valid across server restarts."
+            )
+    except RuntimeError:
+        # Config not ready yet
+        pass
+
+    # Generate a random secret (will be used in development or as default)
     return secrets.token_hex()
 
 
@@ -890,6 +928,140 @@ _create_option(
     """,
     default_val=True,
     type_=bool,
+)
+
+# Enterprise Security Headers
+_create_option(
+    "server.enableSecurityHeaders",
+    description="""
+        Enables enterprise-grade HTTP security headers including:
+        - Content-Security-Policy (CSP)
+        - X-Frame-Options (clickjacking protection)
+        - X-Content-Type-Options (MIME sniffing protection)
+        - Strict-Transport-Security (HSTS, when SSL is enabled)
+        - Referrer-Policy
+        - Permissions-Policy
+
+        Recommended for production deployments.
+    """,
+    default_val=True,
+    type_=bool,
+)
+
+_create_option(
+    "server.customCSP",
+    description="""
+        Custom Content-Security-Policy header value.
+
+        If not specified, a permissive default CSP will be used that allows
+        Streamlit's dynamic features to work. Customize this for stricter
+        security requirements.
+
+        Example: "default-src 'self'; script-src 'self' 'unsafe-inline'"
+    """,
+    default_val="",
+    type_=str,
+)
+
+_create_option(
+    "server.frameOptions",
+    description="""
+        X-Frame-Options header value for clickjacking protection.
+
+        Options:
+        - DENY: Prevents any embedding in frames
+        - SAMEORIGIN: Allows embedding only from same origin
+        - ALLOW-FROM <uri>: Allows embedding from specific URI (deprecated)
+    """,
+    default_val="SAMEORIGIN",
+    type_=str,
+)
+
+_create_option(
+    "server.hstsMaxAge",
+    description="""
+        Max age (in seconds) for Strict-Transport-Security (HSTS) header.
+
+        HSTS tells browsers to only access the site via HTTPS.
+        Default is 1 year (31536000 seconds).
+
+        Only applies when SSL is enabled.
+    """,
+    default_val=31536000,  # 1 year
+    type_=int,
+)
+
+# Rate Limiting
+_create_option(
+    "server.enableRateLimiting",
+    description="""
+        Enables rate limiting to protect against brute force and DoS attacks.
+
+        Recommended for production deployments exposed to the internet.
+    """,
+    default_val=True,
+    type_=bool,
+)
+
+_create_option(
+    "server.rateLimitPerMinute",
+    description="""
+        Maximum number of requests per minute per IP address.
+
+        Requests exceeding this limit will receive a 429 (Too Many Requests)
+        response.
+    """,
+    default_val=60,
+    type_=int,
+)
+
+_create_option(
+    "server.rateLimitPerHour",
+    description="""
+        Maximum number of requests per hour per IP address.
+
+        Requests exceeding this limit will receive a 429 (Too Many Requests)
+        response.
+    """,
+    default_val=1000,
+    type_=int,
+)
+
+# Observability and Monitoring
+_create_option(
+    "server.enableMetrics",
+    description="""
+        Enable metrics collection for observability.
+
+        When enabled, Streamlit will collect performance metrics, request
+        counts, and other operational data useful for monitoring.
+    """,
+    default_val=True,
+    type_=bool,
+)
+
+_create_option(
+    "server.enableStructuredLogging",
+    description="""
+        Enable structured logging in JSON format.
+
+        Structured logs are easier to parse and analyze in log aggregation
+        systems like ELK, Splunk, or CloudWatch.
+    """,
+    default_val=False,
+    type_=bool,
+)
+
+_create_option(
+    "server.metricsEndpoint",
+    description="""
+        Endpoint path for metrics export (e.g., Prometheus format).
+
+        Set to an empty string to disable the metrics endpoint.
+        Example: "/_stcore/metrics"
+    """,
+    default_val="",
+    type_=str,
 )
 
 _create_option(

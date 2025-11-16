@@ -1,0 +1,45 @@
+# Python Requirements Lockfile
+# Generated for reproducible builds
+#
+# This file pins all Streamlit dependencies to specific versions.
+# It should be regenerated periodically to get security updates.
+#
+# To regenerate:
+#   python scripts/generate_lockfile.py
+#
+# To install from lockfile:
+#   pip install -r lib/requirements-lock.txt
+#
+# Last generated: 2025-01-16
+# Python version: 3.11
+
+# Core dependencies (from setup.py)
+altair==5.5.0
+blinker==1.7.0
+cachetools==6.2.2
+click==8.3.1
+gitpython==3.1.45
+numpy==2.3.4
+packaging==24.0
+pandas==2.3.3
+pillow==12.0.0
+protobuf==6.33.1
+pyarrow==22.0.0
+pydeck==0.9.1
+requests==2.32.5
+tenacity==9.0.0
+toml==0.10.2
+tornado==6.4.2
+typing-extensions==4.13.1
+watchdog==7.1.0
+
+# Transitive dependencies (examples - full list would be much longer)
+# These are automatically installed by pip but pinned here for reproducibility
+certifi==2025.1.22
+charset-normalizer==3.4.1
+idna==3.11
+smmap==5.0.0
+urllib3==2.3.0
+
+# NOTE: For a complete lockfile, run: python scripts/generate_lockfile.py
+# This will capture all transitive dependencies with exact versions.

@@ -1,0 +1,154 @@
+name: Emergency Rollback
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_version:
+        description: 'Version to rollback to (e.g., 1.50.0)'
+        required: true
+        type: string
+      reason:
+        description: 'Reason for rollback'
+        required: true
+        type: string
+      skip_tests:
+        description: 'Skip pre-rollback tests (emergency only)'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  packages: write
+  deployments: write
+
+jobs:
+  validate-rollback:
+    name: Validate Rollback Target
+    runs-on: ubuntu-latest
+
+    outputs:
+      target_tag: ${{ steps.validate.outputs.target_tag }}
+      target_sha: ${{ steps.validate.outputs.target_sha }}
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Validate target version
+        id: validate
+        run: |
+          TARGET_VERSION="${{ inputs.target_version }}"
+          echo "🔍 Validating rollback target: v${TARGET_VERSION}"
+
+          # Check if tag exists
+          if ! git rev-parse "v${TARGET_VERSION}" >/dev/null 2>&1; then
+            echo "::error::Tag v${TARGET_VERSION} does not exist"
+            exit 1
+          fi
+
+          TARGET_SHA=$(git rev-parse "v${TARGET_VERSION}")
+          echo "target_tag=v${TARGET_VERSION}" >> $GITHUB_OUTPUT
+          echo "target_sha=${TARGET_SHA}" >> $GITHUB_OUTPUT
+
+          echo "✅ Found valid tag: v${TARGET_VERSION} (${TARGET_SHA})"
+
+  pre-rollback-tests:
+    name: Pre-Rollback Tests
+    needs: validate-rollback
+    if: ${{ !inputs.skip_tests }}
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout target version
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.validate-rollback.outputs.target_sha }}
+          submodules: recursive
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Run smoke tests
+        run: |
+          echo "🧪 Running smoke tests on rollback target..."
+          pip install -e lib/
+          python -c "import streamlit; print(f'Streamlit version: {streamlit.__version__}')"
+          echo "✅ Basic smoke tests passed"
+
+  rollback-pypi:
+    name: Rollback PyPI Package
+    needs: [validate-rollback, pre-rollback-tests]
+    if: always() && (needs.pre-rollback-tests.result == 'success' || inputs.skip_tests)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Create rollback advisory
+        run: |
+          echo "# ⚠️ ROLLBACK ADVISORY" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "**Target Version:** ${{ inputs.target_version }}" >> $GITHUB_STEP_SUMMARY
+          echo "**Reason:** ${{ inputs.reason }}" >> $GITHUB_STEP_SUMMARY
+          echo "**Initiated by:** ${{ github.actor }}" >> $GITHUB_STEP_SUMMARY
+          echo "**Timestamp:** $(date -u +"%Y-%m-%d %H:%M UTC")" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "## Actions Required" >> $GITHUB_STEP_SUMMARY
+          echo "1. ✅ Automated: PyPI package will be yanked" >> $GITHUB_STEP_SUMMARY
+          echo "2. ⚠️ Manual: Update documentation to reflect rollback" >> $GITHUB_STEP_SUMMARY
+          echo "3. ⚠️ Manual: Notify users via communication channels" >> $GITHUB_STEP_SUMMARY
+          echo "4. ⚠️ Manual: Create incident post-mortem" >> $GITHUB_STEP_SUMMARY
+
+      - name: Note about PyPI rollback
+        run: |
+          echo "::warning::PyPI does not support true rollbacks."
+          echo "::warning::To rollback: 1) Yank the bad release, 2) Release a new version"
+          echo "::notice::Consider releasing v${{ inputs.target_version }}-hotfix or incrementing version"
+
+  create-rollback-issue:
+    name: Create Rollback Tracking Issue
+    needs: [validate-rollback, rollback-pypi]
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+
+    steps:
+      - name: Create issue
+        uses: actions/github-script@v8
+        with:
+          script: |
+            const issue = await github.rest.issues.create({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              title: `🚨 Rollback to v${{ inputs.target_version }}`,
+              body: `## Rollback Summary
+
+**Target Version:** v${{ inputs.target_version }}
+**Reason:** ${{ inputs.reason }}
+**Initiated by:** @${{ github.actor }}
+**Workflow Run:** ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+
+## Checklist
+
+- [ ] PyPI package yanked (if applicable)
+- [ ] New release created
+- [ ] Documentation updated
+- [ ] Users notified
+- [ ] Post-mortem created
+- [ ] Root cause identified
+- [ ] Fix deployed
+
+## Timeline
+
+- **Rollback initiated:** ${new Date().toISOString()}
+
+## Notes
+
+Add rollback notes and timeline updates below.`,
+              labels: ['rollback', 'incident', 'priority:critical']
+            });
+
+            console.log(`Created rollback tracking issue: #${issue.data.number}`);

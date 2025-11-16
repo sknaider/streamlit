@@ -328,12 +328,37 @@ jobs:
           # workflow run:
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Enforce coverage gates
+        run: |
+          python -m pip install --upgrade coverage[toml]
+
+          # Enterprise coverage gates
+          MIN_COVERAGE=75.0
+          MAX_COVERAGE_DROP=1.0
+
+          # Get current coverage
+          CURRENT_COVERAGE=$(python -m coverage report --format=total)
+
+          echo "Current coverage: ${CURRENT_COVERAGE}%"
+          echo "Minimum required: ${MIN_COVERAGE}%"
+
+          # Check minimum coverage threshold
+          if (( $(echo "$CURRENT_COVERAGE < $MIN_COVERAGE" | bc -l) )); then
+            echo "::error::❌ Coverage ${CURRENT_COVERAGE}% is below minimum threshold of ${MIN_COVERAGE}%"
+            echo "Please add more tests to increase coverage above ${MIN_COVERAGE}%"
+            exit 1
+          else
+            echo "✅ Coverage ${CURRENT_COVERAGE}% meets minimum threshold of ${MIN_COVERAGE}%"
+          fi
+        working-directory: lib
+
       - name: Check coverage changes and comment
         if: github.event_name == 'pull_request'
         uses: actions/github-script@v8
         with:
           script: |
             const COVERAGE_CHANGE_THRESHOLD = 0.03; // 0.03%
+            const MAX_COVERAGE_DROP = 1.0; // Maximum allowed coverage drop (enterprise gate)
 
             try {
               // Read current coverage from the existing file
@@ -357,6 +382,11 @@ jobs:
               const changeType = diffPercent > 0 ? 'increased' : 'decreased';
               const emoji = diffPercent > 0 ? '📈' : '📉';
 
+              // Enterprise: Fail the check if coverage drops significantly
+              if (diffPercent < -MAX_COVERAGE_DROP) {
+                core.setFailed(`❌ Coverage dropped by ${Math.abs(diffPercent).toFixed(4)}%, exceeding maximum allowed drop of ${MAX_COVERAGE_DROP}%`);
+              }
+
               const commentBody = `### ${emoji} Python coverage change detected
 
               The Python unit test coverage has **${changeType} by ${Math.abs(diffPercent).toFixed(4)}%**
@@ -364,12 +394,15 @@ jobs:
               - Current PR: ${currentTotal.toFixed(4)}% (${currentCoverage.totals.num_statements} statements, ${currentCoverage.totals.missing_lines} missed)
               - Latest develop: ${developTotal.toFixed(4)}% (${developCoverage.totals.num_statements} statements, ${developCoverage.totals.missing_lines} missed)
 
-              ${absDiffPercent >= COVERAGE_CHANGE_THRESHOLD
-                ? (diffPercent > 0
-                    ? '🎉 Great job on improving test coverage!'
-                    : '💡 Consider adding more unit tests to maintain or improve coverage.'
+              ${diffPercent < -MAX_COVERAGE_DROP
+                ? '❌ **Coverage drop exceeds maximum allowed threshold!** Please add tests.'
+                : (absDiffPercent >= COVERAGE_CHANGE_THRESHOLD
+                    ? (diffPercent > 0
+                        ? '🎉 Great job on improving test coverage!'
+                        : '💡 Consider adding more unit tests to maintain or improve coverage.'
+                      )
+                    : '✅ Coverage change is within normal range.'
                   )
-                : '✅ Coverage change is within normal range.'
               }
 
               <details>
